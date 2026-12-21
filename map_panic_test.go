@@ -119,3 +119,26 @@ func TestGobEncodePanicUnlocks(t *testing.T) {
 		t.Fatalf("Len after GobEncode = %d, want 2", n)
 	}
 }
+
+// TestComputePanicKeepsEntry checks that a Compute whose f panics leaves the
+// entry as it was: the old value stays, and a missing key stays missing.
+func TestComputePanicKeepsEntry(t *testing.T) {
+	t.Parallel()
+
+	var m goshard.Map[string, int]
+	m.Store("present", 1)
+
+	for _, key := range []string{"present", "missing"} {
+		mustPanic(t, "Compute "+key, func() {
+			m.Compute(key, func(string, int, bool) (int, bool) { panic("compute") })
+		})
+	}
+
+	if got, ok := m.Load("present"); !ok || got != 1 {
+		t.Errorf("Load(present): got %d, %v; want 1, true", got, ok)
+	}
+
+	if got, ok := m.Load("missing"); ok {
+		t.Errorf("Load(missing): got %d, true; want not found", got)
+	}
+}
