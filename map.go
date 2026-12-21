@@ -477,6 +477,39 @@ func (sm *Map[K, V]) DeleteMany(keys []K) {
 	}
 }
 
+// DeleteFunc deletes every entry for which del returns true, like
+// [maps.DeleteFunc]. It suits TTL sweeps: the check and the delete happen
+// under one lock, so an entry refreshed by another goroutine is either seen
+// with its new value or not seen at all, never deleted for its old one.
+//
+// del is called while the entry's shard is locked, one shard after another,
+// so it must be short and must not call methods of sm: one that needs the
+// same shard deadlocks. Other shards stay available meanwhile. If del
+// panics, the shard is unlocked and the entries deleted so far stay deleted.
+// If del is nil, DeleteFunc panics.
+func (sm *Map[K, V]) DeleteFunc(del func(K, V) bool) {
+	if del == nil {
+		panic("goshard: nil func")
+	}
+
+	if sm.inited.Load() == 0 {
+		return
+	}
+
+	for i := range sm.shards {
+		sm.shards[i].deleteFunc(del)
+	}
+}
+
+// deleteFunc is DeleteFunc for one shard; the deferred unlock keeps a
+// panicking del from leaving the shard locked.
+func (s *shard[K, V]) deleteFunc(del func(K, V) bool) {
+	s.rw.Lock()
+	defer s.rw.Unlock()
+
+	maps.DeleteFunc(s.m, del)
+}
+
 // LoadAndDeleteMany deletes each key in keys from the map and calls f with
 // each key/value pair that was present.
 // The function f is called after the key's shard lock is released.

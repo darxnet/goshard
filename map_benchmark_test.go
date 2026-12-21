@@ -378,3 +378,55 @@ func BenchmarkBulkLoad(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkDeleteFunc measures one TTL sweep over 100,000 entries whose
+// values are expiry ticks 0-99: DeleteFunc against what callers wrote before
+// it, All collecting the expired keys and then DeleteMany (which is also not
+// atomic: a key refreshed in between is still deleted). The map is refilled
+// outside the timer after every sweep.
+func BenchmarkDeleteFunc(b *testing.B) {
+	const n = 100_000
+
+	fill := func(m *goshard.Map[int, int64]) {
+		for i := range n {
+			m.Store(i, int64(i%100))
+		}
+	}
+
+	for _, percent := range []int64{1, 10, 50} {
+		expired := func(_ int, v int64) bool { return v < percent }
+
+		b.Run(fmt.Sprintf("expired=%d%%/DeleteFunc", percent), func(b *testing.B) {
+			var m goshard.Map[int, int64]
+			fill(&m)
+
+			for b.Loop() {
+				m.DeleteFunc(expired)
+
+				b.StopTimer()
+				fill(&m)
+				b.StartTimer()
+			}
+		})
+
+		b.Run(fmt.Sprintf("expired=%d%%/All+DeleteMany", percent), func(b *testing.B) {
+			var m goshard.Map[int, int64]
+			fill(&m)
+
+			keys := make([]int, 0, n)
+			for b.Loop() {
+				keys = keys[:0]
+				for k, v := range m.All() {
+					if expired(k, v) {
+						keys = append(keys, k)
+					}
+				}
+				m.DeleteMany(keys)
+
+				b.StopTimer()
+				fill(&m)
+				b.StartTimer()
+			}
+		})
+	}
+}
