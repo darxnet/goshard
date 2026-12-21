@@ -202,7 +202,8 @@ func (sm *Map[K, V]) Swap(key K, value V) (previous V, loaded bool) {
 // CompareAndSwap swaps the old and new values for a key
 // if the value stored in the map is equal to old
 // according to the eq function.
-// The eq function is called while the shard for the key is locked.
+// The eq function is called while the shard for the key is locked, so it
+// must not call methods of sm: one that needs the same shard deadlocks.
 func (sm *Map[K, V]) CompareAndSwap(key K, old, new V, eq func(current, old V) bool) (swapped bool) {
 	if eq == nil {
 		panic("goshard: nil comparator")
@@ -256,7 +257,8 @@ func (sm *Map[K, V]) Delete(key K) {
 
 // CompareAndDelete deletes the entry for key if its value is equal to old
 // according to the eq function.
-// The eq function is called while the shard for the key is locked.
+// The eq function is called while the shard for the key is locked, so it
+// must not call methods of sm: one that needs the same shard deadlocks.
 func (sm *Map[K, V]) CompareAndDelete(key K, old V, eq func(current, old V) bool) (deleted bool) {
 	if eq == nil {
 		panic("goshard: nil comparator")
@@ -539,7 +541,9 @@ func (sm *Map[K, V]) loadAndDeleteManyBuf(keys []K, f func(K, V), removed []entr
 
 // Compute replaces or deletes the value for a key using f.
 // If f returns keep=false, the key is deleted.
-// The function f is called while the key's shard is locked.
+// The function f is called while the key's shard is locked, so it must be
+// short and must not call methods of sm: one that needs the same shard
+// deadlocks. If f panics, the shard is unlocked and the entry is unchanged.
 func (sm *Map[K, V]) Compute(key K, f func(key K, current V, loaded bool) (next V, keep bool)) (value V, loaded bool) {
 	if f == nil {
 		panic("goshard: nil compute function")
