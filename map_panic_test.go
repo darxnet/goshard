@@ -68,6 +68,9 @@ func TestUserCodePanicUnlocks(t *testing.T) {
 		"ComparableCompareAndDelete": func(m *goshard.ComparableMap[int, any]) {
 			m.CompareAndDelete(1, []byte("v"))
 		},
+		"DeleteFunc": func(m *goshard.ComparableMap[int, any]) {
+			m.DeleteFunc(func(int, any) bool { panic("del") })
+		},
 		"Compute": func(m *goshard.ComparableMap[int, any]) {
 			m.Compute(1, func(int, any, bool) (any, bool) { panic("compute") })
 		},

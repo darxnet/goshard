@@ -42,6 +42,7 @@ the generic hash-trie behind `sync.Map`, with lock-free, allocation-free loads.
 - **Shard-aware Batching** — `DeleteMany` and `LoadAndDeleteMany` pre-sort keys to process entire groups under a single lock acquisition per shard.
 - **Pre-sizing** — `Grow(n)` makes room for `n` more entries across the shards before a bulk load, so they do not rehash while filling up.
 - **Atomic Compute** — Perform complex read-modify-write logic atomically within a single shard lock.
+- **TTL Sweeps** — `DeleteFunc` checks and deletes entries shard by shard under one lock, like `maps.DeleteFunc`.
 - **Go 1.24+** — Native `for range` iteration via `All()`.
 - **Serialization** — Built-in `GobEncode` and `GobDecode` for easy persistence or network transfer.
 - **Zero Dependencies** — Only the standard library.
@@ -146,6 +147,18 @@ Storing `n` keys into a fresh map, with and without `m.Grow(n)` first.
 |---|---|---|---|---|
 | 10,000 | 0.41 ms | **0.21 ms** | 615 KiB → **331 KiB** | 833 → **322** |
 | 1,000,000 | 66 ms | **59 ms** | 72 MiB → **36 MiB** | 9,330 → **4,290** |
+
+### TTL Sweep: `DeleteFunc` vs `All` + `DeleteMany`
+
+One pass over 100,000 entries that deletes the expired ones. `All` + `DeleteMany`
+also lets a key refreshed between the two calls be deleted; `DeleteFunc` checks and
+deletes under the same lock. Go 1.27.2, `-count=6`, spread under 2%.
+
+| Expired | `All` + `DeleteMany` | `DeleteFunc` | Allocs/op |
+|---|---|---|---|
+| 1% | 722 µs | **533 µs** | **0** |
+| 10% | 991 µs | **780 µs** | **0** |
+| 50% | 1.94 ms | **1.68 ms** | **0** |
 
 ### Iteration and Batch Delete by Value Size
 

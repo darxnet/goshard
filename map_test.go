@@ -819,3 +819,116 @@ func TestGrowConcurrentWithStore(t *testing.T) {
 		t.Fatalf("Len = %d, want 4000", got)
 	}
 }
+
+func TestDeleteFunc(t *testing.T) {
+	t.Parallel()
+
+	const n = 1000
+
+	tests := []struct {
+		name string
+		del  func(key, value int) bool
+		want int // entries left
+	}{
+		{name: "none", del: func(int, int) bool { return false }, want: n},
+		{name: "every tenth", del: func(_, v int) bool { return v%10 == 0 }, want: n - n/10},
+		{name: "by key", del: func(k, _ int) bool { return k < 100 }, want: n - 100},
+		{name: "all", del: func(int, int) bool { return true }, want: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var m goshard.Map[int, int]
+			for i := range n {
+				m.Store(i, i)
+			}
+
+			m.DeleteFunc(tt.del)
+
+			if got := m.Len(); got != tt.want {
+				t.Fatalf("Len: got %d, want %d", got, tt.want)
+			}
+
+			for k, v := range m.All() {
+				if tt.del(k, v) {
+					t.Fatalf("entry %d=%d left although del returns true", k, v)
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteFuncZeroMap(t *testing.T) {
+	t.Parallel()
+
+	var m goshard.Map[int, int]
+
+	m.DeleteFunc(func(int, int) bool {
+		t.Fatal("del called on an empty map")
+		return false
+	})
+
+	if !m.Empty() {
+		t.Fatal("zero map not empty after DeleteFunc")
+	}
+}
+
+// TestDeleteFuncConcurrentRefresh runs a TTL sweep while writers refresh
+// the same keys, for the race detector. Afterwards no stale entry may be
+// left and no refresh lost: each key was either swept while stale and then
+// stored again, or refreshed first and kept by the sweep.
+func TestDeleteFuncConcurrentRefresh(t *testing.T) {
+	t.Parallel()
+
+	const (
+		keys  = 1000
+		stale = 0
+		fresh = 1
+	)
+
+	var m goshard.Map[int, int]
+	for i := range keys {
+		m.Store(i, stale)
+	}
+
+	var wg sync.WaitGroup
+	for w := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := w; i < keys; i += 4 {
+				m.Store(i, fresh)
+			}
+		}()
+	}
+
+	m.DeleteFunc(func(_, v int) bool { return v == stale })
+	wg.Wait()
+
+	// Every writer has finished, so every key holds the fresh value: either
+	// it survived the sweep or it was stored again after being deleted.
+	if got := m.Len(); got != keys {
+		t.Fatalf("Len: got %d, want %d", got, keys)
+	}
+
+	for k, v := range m.All() {
+		if v != fresh {
+			t.Fatalf("key %d: got %d, want %d", k, v, fresh)
+		}
+	}
+}
+
+func TestDeleteFuncNilPanics(t *testing.T) {
+	t.Parallel()
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic for nil func")
+		}
+	}()
+
+	var m goshard.Map[int, int]
+	m.DeleteFunc(nil)
+}
